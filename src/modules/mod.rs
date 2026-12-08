@@ -12,6 +12,7 @@ pub mod shelf;
 pub mod system;
 pub mod tasks;
 pub mod timers;
+pub mod volume;
 pub mod google;
 pub mod google_calendar;
 pub mod google_tasks;

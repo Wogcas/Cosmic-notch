@@ -23,6 +23,8 @@ pub enum Status {
 pub struct MediaState {
     /// Bus name of the player, e.g. `org.mpris.MediaPlayer2.spotify`.
     pub player: String,
+    /// The player's own name, e.g. `Spotify`.
+    pub identity: String,
     pub title: String,
     pub artists: String,
     pub album: Option<String>,
@@ -290,8 +292,13 @@ async fn read_state(name: &str, tracked: &Tracked) -> Option<MediaState> {
         return None;
     }
     let to_std = |d: jiff::SignedDuration| Duration::from_micros(d.as_micros().max(0) as u64);
+    let identity = match player.media_player().await {
+        Ok(media_player) => media_player.identity().await.unwrap_or_default(),
+        Err(_) => String::new(),
+    };
     Some(MediaState {
         player: name.to_owned(),
+        identity,
         title,
         artists,
         album: metadata.album().filter(|a| !a.is_empty()),
@@ -501,6 +508,7 @@ mod tests {
     fn state(status: Status) -> MediaState {
         MediaState {
             player: "org.mpris.MediaPlayer2.test".into(),
+            identity: "Test".into(),
             title: "Wait and Bleed".into(),
             artists: "Slipknot".into(),
             album: None,

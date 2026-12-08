@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Media: a volume slider and mute button for the playing app's own stream.
+
 ## 0.3.0 – 2026-11-09
 
 - Phone through KDE Connect or COSMIC Connect: a tab with its battery, ring, clipboard, files and

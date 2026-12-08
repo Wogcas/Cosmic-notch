@@ -66,8 +66,9 @@ folder to submit to that repository, with the manifest pointing at the pushed co
 ### Runtime dependencies
 
 - COSMIC (cosmic-comp and cosmic-panel) on Wayland.
-- `libpulse-simple` (package `libpulse0`, works with PipeWire) for the bars next to the playing
-  track. Without it the bars stand still.
+- `libpulse-simple` and `libpulse` (package `libpulse0`, works with PipeWire) for the bars next to
+  the playing track and its volume. Without them the bars stand still and the volume slider is
+  hidden.
 - GNOME Online Accounts and `gnome-control-center` for Google Tasks.
 - Optionally KDE Connect or COSMIC Connect for the phone and to send files. LocalSend is not
   needed on this computer.
@@ -82,7 +83,8 @@ folder to submit to that repository, with the manifest pointing at the pushed co
   history, clock speed and temperature, the graphics card (AMD and Intel), network speed, a small
   player whose background fills as the track plays, and one card with memory and disks. Below
   that, the battery and uptime. The settings choose which cards show.
-- **Media**: cover, title, seeking and controls. With lyrics switched on in the settings, the line
+- **Media**: cover, title, seeking and controls, and the playing app's own volume with a mute
+  button. With lyrics switched on in the settings, the line
   being sung runs under the title and the microphone button shows the lyrics page: the line before,
   the one being sung (bigger and bold) and the one after scroll with the track. Click a line to
   play from there. Lyrics come from [LRCLIB](https://lrclib.net); the island sends it the artist, title, album

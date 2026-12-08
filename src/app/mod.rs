@@ -40,6 +40,7 @@ use crate::modules::clock;
 use crate::modules::google_tasks::Change;
 use crate::modules::lyrics;
 use crate::modules::media::{self, MediaState};
+use crate::modules::volume;
 use crate::modules::shelf::{self, Clip, ShareTarget, UriList};
 
 /// Options for development and screenshots.
@@ -194,6 +195,8 @@ pub struct Island {
     tab_changed: Option<(Instant, f32)>,
     start_expanded: bool,
     media: Option<MediaState>,
+    /// Sink inputs of the session, to find the playing player's own volume.
+    volume_inputs: Vec<volume::Input>,
     /// Cover art of the current track: its URL and the loaded image.
     art: Option<(String, Option<cosmic::widget::image::Handle>)>,
     /// Position the user is dragging the progress slider to, in seconds.
@@ -287,6 +290,12 @@ pub enum Message {
     Surface(cosmic::surface::Action),
     Media(Option<MediaState>),
     MediaCommand(media::Command),
+    /// Sink inputs of the session, from the volume watcher.
+    Volume(Vec<volume::Input>),
+    /// The media tab's volume slider.
+    VolumeSet(f32),
+    /// The mute button next to it.
+    VolumeToggle,
     Art(String, Option<std::path::PathBuf>),
     Seek(f32),
     SeekReleased,
@@ -420,6 +429,7 @@ impl cosmic::Application for Island {
             tab_changed: None,
             start_expanded: flags.expand.is_some(),
             media: None,
+            volume_inputs: Vec::new(),
             art: None,
             seeking: None,
             calendar_month: crate::modules::calendar::shift_month(Local::now().date_naive(), 0),
@@ -705,6 +715,48 @@ impl cosmic::Application for Island {
                 if let Some(state) = &self.media {
                     let (player, track_id) = (state.player.clone(), state.track_id.clone());
                     return cosmic::iced::Task::<()>::future(media::command(player, track_id, command)).discard();
+                }
+            }
+            Message::Volume(inputs) => self.volume_inputs = inputs,
+            Message::VolumeSet(volume) => {
+                let Some((index, channels, muted)) = self
+                    .player_volume()
+                    .map(|input| (input.index, input.channels, input.muted))
+                else {
+                    return Task::none();
+                };
+                volume::command(volume::Command::SetVolume {
+                    index,
+                    channels,
+                    volume,
+                });
+                if muted {
+                    volume::command(volume::Command::SetMuted { index, muted: false });
+                }
+                // Dragging is continuous: show the new level at once.
+                if let Some(input) = self
+                    .volume_inputs
+                    .iter_mut()
+                    .find(|input| input.index == index)
+                {
+                    input.volume = volume;
+                    input.muted = false;
+                }
+            }
+            Message::VolumeToggle => {
+                let Some((index, muted)) = self
+                    .player_volume()
+                    .map(|input| (input.index, input.muted))
+                else {
+                    return Task::none();
+                };
+                volume::command(volume::Command::SetMuted { index, muted: !muted });
+                if let Some(input) = self
+                    .volume_inputs
+                    .iter_mut()
+                    .find(|input| input.index == index)
+                {
+                    input.muted = !muted;
                 }
             }
             Message::Seek(seconds) => {
@@ -1299,6 +1351,10 @@ impl cosmic::Application for Island {
                 .watch_config::<TimeAppletConfig>(config::TIME_APPLET_ID)
                 .map(|update| Message::TimeConfig(update.config)),
         ];
+        // The volume watcher is only useful while a player is there.
+        if self.media.is_some() {
+            subscriptions.push(Subscription::run(volume::watch).map(Message::Volume));
+        }
 
         let now = Instant::now();
         let animating = !geometry::reduced_motion();
@@ -1488,6 +1544,12 @@ impl Island {
 
     fn clock_text(&self) -> String {
         clock::format(&self.now, &self.clock_format(), self.language)
+    }
+
+    /// The sink input the playing player's sound goes through, if known.
+    fn player_volume(&self) -> Option<&volume::Input> {
+        let media = self.media.as_ref()?;
+        volume::find(&media.player, &media.identity, &self.volume_inputs)
     }
 
     /// Tells the background workers what is on screen, so they only wake the
@@ -1756,8 +1818,9 @@ impl Island {
             return Task::none();
         };
         // Only looked up where they would show: on the media tab.
-        if !self.config.lyrics
-            || !(self.surfaces.values().any(|s| s.expanded) && self.tab == Tab::Media)
+        if !(self.config.lyrics
+            && self.surfaces.values().any(|s| s.expanded)
+            && self.tab == Tab::Media)
         {
             return Task::none();
         }

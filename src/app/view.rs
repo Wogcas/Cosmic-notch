@@ -175,7 +175,9 @@ impl Island {
                 );
             }
             if self.bars_enabled() && media.status == Status::Playing {
-                now_playing = now_playing.push(self.bars((height * 0.55).round()));
+                now_playing = now_playing
+                    .push(widget::Space::new().width(Length::Fixed(4.0)))
+                    .push(self.bars((height * 0.55).round()));
             }
             row = row.push(now_playing);
         }
@@ -277,7 +279,9 @@ impl Island {
             .spacing(spacing.space_xs)
             .align_y(Alignment::Center);
         if media.status == Status::Playing && self.bars_enabled() {
-            title_row = title_row.push(self.bars(18.0));
+            title_row = title_row
+                .push(widget::Space::new().width(Length::Fixed(4.0)))
+                .push(container(self.bars(18.0)).padding([0, 8, 0, 0]));
         }
         let mut artist = media.artists.clone();
         if let Some(album) = &media.album
@@ -320,14 +324,20 @@ impl Island {
                 .into()
         };
 
-        widget::Column::new()
+        // The progress bar gets its own full-width row; the player's volume
+        // stays small, beside the transport controls.
+        let mut column = widget::Column::new()
             .push(top)
             .push(self.media_controls(media))
-            .spacing(spacing.space_xs)
-            .into()
+            .push(
+                container(self.progress(media))
+                    .padding([0, 10]),
+            );
+        column = column.spacing(spacing.space_xs);
+        column.into()
     }
 
-    /// Previous, play and next, the progress, and the lyrics button, in one row.
+    /// Previous, play and next, the player's volume, and the lyrics button, in one row.
     fn media_controls(&self, media: &MediaState) -> Element<'_, Message> {
         let spacing = cosmic::theme::spacing();
         let mut row = widget::Row::new()
@@ -347,9 +357,12 @@ impl Island {
                 "media-skip-forward-symbolic",
                 media.can_go_next.then_some(media::Command::Next),
             ))
-            .push(container(self.progress(media)).width(Length::Fill).padding([0, spacing.space_xs]))
+            .push(widget::Space::new().width(Length::Fill))
             .spacing(spacing.space_xxxs)
             .align_y(Alignment::Center);
+        if self.player_volume().is_some() {
+            row = row.push(self.volume_control());
+        }
         if self.config.lyrics {
             row = row.push(widget::tooltip(
                 island_button(
@@ -362,6 +375,42 @@ impl Island {
             ));
         }
         row.into()
+    }
+
+    /// The player's own volume: a mute button and a slider, once its stream is known.
+    fn volume_control(&self) -> Element<'_, Message> {
+        let Some(input) = self.player_volume() else {
+            return widget::Space::new().into();
+        };
+        let spacing = cosmic::theme::spacing();
+        let icon = if input.muted || input.volume <= 0.005 {
+            "audio-volume-muted-symbolic"
+        } else if input.volume < 0.34 {
+            "audio-volume-low-symbolic"
+        } else if input.volume < 0.67 {
+            "audio-volume-medium-symbolic"
+        } else {
+            "audio-volume-high-symbolic"
+        };
+        widget::Row::new()
+            .push(widget::tooltip(
+                island_button(icons::named(icon), input.muted, Message::VolumeToggle),
+                font::caption(fl!("mute")),
+                widget::tooltip::Position::Top,
+            ))
+            .push(
+                container(
+                    widget::slider(0.0..=1.0, input.volume, Message::VolumeSet)
+                        .step(0.01)
+                        .class(slider_class()),
+                )
+                .width(Length::Fixed(120.0))
+                .padding([0, spacing.space_xxs]),
+            )
+            .push(font::caption(format!("{:.0}%", input.volume * 100.0)))
+            .spacing(spacing.space_xxxs)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// The line being sung and the next one, under the title; empty without synced lyrics.
@@ -857,11 +906,14 @@ impl Island {
                 .into()
         };
 
-        widget::Row::new()
-            .push(side)
-            .push(grid.width(Length::Fill))
-            .spacing(spacing.space_s)
-            .into()
+        container(
+            widget::Row::new()
+                .push(side)
+                .push(grid.width(Length::Fill))
+                .spacing(spacing.space_s),
+        )
+        .padding([0, 10])
+        .into()
     }
 
     /// The side of the calendar with Google Calendar on: the events of the picked day, or the form for a new one.
