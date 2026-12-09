@@ -325,16 +325,20 @@ impl Island {
         };
 
         // The progress bar gets its own full-width row; the player's volume
-        // stays small, beside the transport controls.
-        let mut column = widget::Column::new()
-            .push(top)
+        // stays small, beside the transport controls. The controls row sits a
+        // few pixels lower, paid for by the gap below it, so the island keeps
+        // its height.
+        let gap = f32::from(spacing.space_xs);
+        widget::Column::new()
+            .push(container(top).padding([0, 10]))
+            .push(widget::Space::new().height(Length::Fixed(gap + 4.0)))
             .push(self.media_controls(media))
+            .push(widget::Space::new().height(Length::Fixed(gap - 4.0)))
             .push(
                 container(self.progress(media))
                     .padding([0, 10]),
-            );
-        column = column.spacing(spacing.space_xs);
-        column.into()
+            )
+            .into()
     }
 
     /// Previous, play and next, the player's volume, and the lyrics button, in one row.
@@ -404,7 +408,7 @@ impl Island {
                         .step(0.01)
                         .class(slider_class()),
                 )
-                .width(Length::Fixed(120.0))
+                .width(Length::Fixed(180.0))
                 .padding([0, spacing.space_xxs]),
             )
             .push(font::caption(format!("{:.0}%", input.volume * 100.0)))

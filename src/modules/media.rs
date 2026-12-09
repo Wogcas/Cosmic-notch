@@ -97,6 +97,20 @@ pub async fn connection() -> zbus::Result<&'static Connection> {
 /// Mirrors whichever player is active, so it would show every track twice.
 const PLAYERCTLD: &str = "org.mpris.MediaPlayer2.playerctld";
 
+/// Players that keep the island while they play, even if another one starts
+/// afterwards. The user asked for Spotify to stay in front when a browser
+/// begins playing; extend the list to give another player the same treatment.
+const PRIORITY: [&str; 1] = ["spotify"];
+
+/// Whether this player is one that stays in front while it plays.
+fn is_priority(name: &str, identity: Option<&str>) -> bool {
+    let identity = identity.unwrap_or_default().trim();
+    let bus = name.to_ascii_lowercase();
+    PRIORITY
+        .iter()
+        .any(|player| identity.eq_ignore_ascii_case(player) || bus.contains(player))
+}
+
 /// Watches all players and yields the one to show whenever it changes.
 pub fn watch() -> impl Stream<Item = Option<MediaState>> {
     cosmic::iced::stream::channel(16, |mut output: mpsc::Sender<Option<MediaState>>| async move {
@@ -112,6 +126,8 @@ pub fn watch() -> impl Stream<Item = Option<MediaState>> {
 
 struct Tracked {
     player: Player,
+    /// The player's own name, e.g. `Spotify`, read once when it appears.
+    identity: Option<String>,
     /// When the player was last seen starting to play.
     started_playing: Option<Instant>,
     last_status: Option<PlaybackStatus>,
@@ -249,6 +265,7 @@ async fn track(
         name.to_string(),
         Tracked {
             player,
+            identity: None,
             started_playing: None,
             last_status: None,
             watcher,
@@ -257,8 +274,9 @@ async fn track(
     let _ = changed.send(());
 }
 
-/// Picks the player to show: the one that most recently started playing, or
-/// failing that, the most recent one that is paused.
+/// Picks the player to show: a priority player while it plays, otherwise the
+/// one that most recently started playing, or failing that the most recent
+/// paused one.
 async fn current(players: &mut HashMap<String, Tracked>) -> Option<MediaState> {
     let now = Instant::now();
     for tracked in players.values_mut() {
@@ -269,18 +287,37 @@ async fn current(players: &mut HashMap<String, Tracked>) -> Option<MediaState> {
             tracked.started_playing = Some(now);
         }
         tracked.last_status = status;
+        // The identity does not change, so read it once; a failed read is
+        // retried on the next round.
+        if tracked.identity.is_none()
+            && let Ok(media_player) = tracked.player.media_player().await
+        {
+            tracked.identity = media_player.identity().await.ok();
+        }
     }
 
-    let pick = |wanted: PlaybackStatus| {
-        players
-            .iter()
-            .filter(|(_, t)| t.last_status == Some(wanted))
-            .max_by_key(|(_, t)| t.started_playing)
-            .map(|(name, _)| name.clone())
-    };
-    let name = pick(PlaybackStatus::Playing).or_else(|| pick(PlaybackStatus::Paused))?;
-    let tracked = players.get(&name)?;
-    read_state(&name, tracked).await
+    // Playing first (a priority player before the rest, then the one that
+    // started most recently), then the paused ones. Trying each in turn means
+    // an unreadable player falls through to the next instead of hiding the
+    // island.
+    let mut order: Vec<(&String, &Tracked)> = players
+        .iter()
+        .filter(|(_, t)| t.last_status.is_some())
+        .collect();
+    order.sort_by_key(|(name, tracked)| {
+        let playing = tracked.last_status == Some(PlaybackStatus::Playing);
+        std::cmp::Reverse((
+            playing,
+            playing && is_priority(name, tracked.identity.as_deref()),
+            tracked.started_playing,
+        ))
+    });
+    for (name, tracked) in order {
+        if let Some(state) = read_state(name, tracked).await {
+            return Some(state);
+        }
+    }
+    None
 }
 
 async fn read_state(name: &str, tracked: &Tracked) -> Option<MediaState> {
@@ -292,10 +329,7 @@ async fn read_state(name: &str, tracked: &Tracked) -> Option<MediaState> {
         return None;
     }
     let to_std = |d: jiff::SignedDuration| Duration::from_micros(d.as_micros().max(0) as u64);
-    let identity = match player.media_player().await {
-        Ok(media_player) => media_player.identity().await.unwrap_or_default(),
-        Err(_) => String::new(),
-    };
+    let identity = tracked.identity.clone().unwrap_or_default();
     Some(MediaState {
         player: name.to_owned(),
         identity,
@@ -583,6 +617,21 @@ mod tests {
         let mut c = a.clone();
         c.title = "Other".into();
         assert!(differs(&Some(a), &Some(c)));
+    }
+
+    #[test]
+    fn priority_players_are_recognised() {
+        let spotify = "org.mpris.MediaPlayer2.spotify";
+        assert!(is_priority(spotify, Some("Spotify")));
+        assert!(is_priority(spotify, Some(" SPOTIFY ")));
+        // The bus name alone is enough while the identity has not been read.
+        assert!(is_priority("org.mpris.MediaPlayer2.spotify.instance1", None));
+        assert!(!is_priority(
+            "org.mpris.MediaPlayer2.firefox",
+            Some("Mozilla Firefox")
+        ));
+        assert!(!is_priority("org.mpris.MediaPlayer2.chromium", Some("Chromium")));
+        assert!(!is_priority("org.mpris.MediaPlayer2.test", Some("")));
     }
 
     /// Needs a player named `org.mpris.MediaPlayer2.mock` on the session bus
